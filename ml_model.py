@@ -1,17 +1,18 @@
+import time
+
 import joblib
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import IsolationForest, RandomForestClassifier
 from sklearn.metrics import f1_score, precision_score, recall_score
-import time
 
-from data_loader import load_all_flights, process_flight
+from data_loader import add_rolling_features, load_all_flights, process_flight
 
 MODEL_PATH = "saved_model.joblib"
 
 
-def compute_detection_delay(timestamps, y_true, y_pred):
-    """Seconds between first true fault timestamp and first predicted anomaly after it."""
+def compute_detection_delay(timestamps, y_true, y_pred, inference_latency_sec=None):
+    """Seconds from fault onset to detection, optionally including model inference time."""
     true_idx = np.where(y_true == 1)[0]
     if len(true_idx) == 0:
         return None  # Completely normal flight
@@ -20,7 +21,11 @@ def compute_detection_delay(timestamps, y_true, y_pred):
     flagged_after = np.where((y_pred == 1) & (timestamps >= fault_start))[0]
     if len(flagged_after) == 0:
         return None  # Missed fault
-    return float(timestamps[flagged_after[0]] - fault_start)
+    detection_idx = flagged_after[0]
+    delay = timestamps[detection_idx] - fault_start
+    if inference_latency_sec is not None:
+        delay += inference_latency_sec[detection_idx]
+    return float(delay)
 
 def assign_severity(scores, anomalies, threshold):
     """Grades each timestamp as Normal, Low, Medium, or Critical."""
@@ -157,34 +162,49 @@ def predict_flight(file_or_path, model_path=MODEL_PATH, custom_threshold=None):
 
     return results_df, details_df, raw_df, y_true, bundle
 
-def stream_flight_windows(raw_df, bundle, threshold, step=10, window=20):
-    """Replays a flight in causal sliding windows (no future data) and yields live predictions."""
+
+def iter_predict_flight(file_or_path, model_path=MODEL_PATH, custom_threshold=None, batch_size=10):
+    """Predicts a flight in arrival-order batches using causal rolling features."""
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
+
+    if hasattr(file_or_path, "seek"):
+        file_or_path.seek(0)
+    raw_df = pd.read_csv(file_or_path)
+    if raw_df.empty:
+        raise ValueError("The uploaded CSV contains no flight rows.")
+
+    bundle = load_saved_model(model_path)
     model = bundle["model"]
+    threshold = bundle["threshold"] if custom_threshold is None else custom_threshold
     feature_cols = bundle["feature_cols"]
-    sensor_cols = [c for c in raw_df.columns if c not in ("timestamp", "is_anomaly")]
+
+    sensor_cols = [col for col in raw_df.columns if col not in ("timestamp", "is_anomaly")]
+    sensor_df = raw_df[sensor_cols].ffill().fillna(0)
+    X = add_rolling_features(sensor_df).reindex(columns=feature_cols, fill_value=0)
     timestamps = raw_df["timestamp"].values
-    n = len(raw_df)
+    y_true = raw_df["is_anomaly"].values if "is_anomaly" in raw_df.columns else None
 
-    for start_idx in range(0, n, step):
-        end_idx = min(start_idx + step, n)
-        buf_start = max(0, start_idx - window + 1)
-
-        t0 = time.perf_counter()
-        buf = raw_df.iloc[buf_start:end_idx][sensor_cols].ffill().fillna(0)
-        X_buf = buf.copy()
-        for col in sensor_cols:
-            X_buf[f"{col}_roll_mean"] = buf[col].rolling(window=window, min_periods=1).mean()
-            X_buf[f"{col}_roll_std"] = buf[col].rolling(window=window, min_periods=1).std().fillna(0)
-
-        new_count = end_idx - start_idx
-        X_new = X_buf.iloc[-new_count:].reindex(columns=feature_cols, fill_value=0)
-        scores = model.predict_proba(X_new)[:, 1]
+    for start in range(0, len(raw_df), batch_size):
+        end = min(start + batch_size, len(raw_df))
+        inference_started_at = time.perf_counter()
+        scores = model.predict_proba(X.iloc[start:end])[:, 1]
+        inference_latency_sec = time.perf_counter() - inference_started_at
         anomalies = (scores >= threshold).astype(int)
-        latency_ms = (time.perf_counter() - t0) * 1000.0
+        results_df = pd.DataFrame({
+            "timestamp": timestamps[start:end],
+            "anomaly": anomalies,
+            "score": np.round(scores, 6),
+        })
+        details_df = results_df.copy()
+        details_df["severity"] = assign_severity(scores, anomalies, threshold)
+        batch_labels = y_true[start:end] if y_true is not None else None
 
-        yield {
-            "timestamps": timestamps[start_idx:end_idx],
-            "scores": scores,
-            "anomalies": anomalies,
-            "latency_ms": latency_ms,
-        }
+        yield (
+            results_df,
+            details_df,
+            raw_df.iloc[start:end].copy(),
+            batch_labels,
+            len(raw_df),
+            inference_latency_sec,
+        )

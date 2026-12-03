@@ -112,6 +112,4 @@ streamlit run app.py
 
 ## 10. Time Stone Twist – Live Telemetry Stream
 
-The application will support replaying uploaded flight data row by row or in small sliding windows, simulating a live telemetry stream.
-
-It will raise an alert as soon as an anomaly is detected and display the detection delay.
+Upload a flight CSV and select the number of rows per replay window and pause between windows. The app scores each window in arrival order, updates live progress, and raises an alert as soon as an anomaly is found. If the CSV includes `is_anomaly` labels, detection delay is the time from the first labeled fault to the first detected anomaly at or after it, plus measured model-scoring time. Without labels, the alert reports scoring time and notes that fault-to-detection delay cannot be measured.
