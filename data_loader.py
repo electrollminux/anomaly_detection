@@ -1,6 +1,16 @@
 import glob
 import pandas as pd
 
+
+def add_rolling_features(sensor_df, window=20):
+    """Adds the rolling sensor features used by the model."""
+    X = sensor_df.copy()
+    for col in sensor_df.columns:
+        X[f"{col}_roll_mean"] = sensor_df[col].rolling(window=window, min_periods=1).mean()
+        X[f"{col}_roll_std"] = sensor_df[col].rolling(window=window, min_periods=1).std().fillna(0)
+    return X
+
+
 def process_flight(file_or_path, window=20):
     """Cleans one flight CSV (path or Streamlit UploadedFile) and adds rolling features."""
     df = pd.read_csv(file_or_path)
@@ -13,12 +23,7 @@ def process_flight(file_or_path, window=20):
 
     # Fill missing readings without deleting rows
     sensor_df = sensor_df.interpolate(method="linear").ffill().bfill()
-
-    # 2-second rolling window (data is 10 Hz -> 0.1s per row)
-    X = sensor_df.copy()
-    for col in sensor_df.columns:
-        X[f"{col}_roll_mean"] = sensor_df[col].rolling(window=window, min_periods=1).mean()
-        X[f"{col}_roll_std"] = sensor_df[col].rolling(window=window, min_periods=1).std().fillna(0)
+    X = add_rolling_features(sensor_df, window=window)
 
     return X, y, timestamps, df
 

@@ -1,42 +1,115 @@
-I am working on Project Agamotto. My assigned responsibility is implementing anomaly detection using the Isolation Forest algorithm, including dataset preparation, model training, testing and evaluation.
+# PROJECT AGAMOTTO
 
-My development environment is Windows + VS Code + PowerShell + Python + GitHub Copilot.
+### Anomaly Detection in Flight Sensor Data
 
-My project directory is:
-`C:\Users\AAKRITI MODPI\anomaly_detection`
+**PS Code:** ML-E1
+**Track:** Machine Learning
+**Tier:** Easy
 
-My current Git branch is `ml_loader`.
+## 1. Team Details
 
-Existing project files:
-- `ML-E1_flight_data/`
-- `data_loader.py`
-- `ml_loader.py` (currently empty)
-- `.gitignore`
-- `LICENSE`
+- **Team Name:** NAND_OF_YOUR_BUSINESS
+- **Team Leader: BARNAK DAS [20265046]**
+- **Team Members: ANMOL GHATE [20265023] , MOKSH JAIN [20265093] ,AKHAND PRATAP SINGH [20265012]**
+- **Branch & Year:** ELECTRONICS AND COMMUNICATION ENGINEERING, 1ST YEAR&#x20;
 
-Git is working correctly, and the working tree is clean.
+## &#x20;2. Problem Understanding
 
-Python is not currently recognized through `python --version`. Its installation status still needs to be checked.
+The objective is to detect abnormal behaviour in flight sensor data using machine learning.
 
-IMPORTANT WORKING INSTRUCTIONS:
-1. Guide me step by step as a beginner.
-2. Give exact commands and exact Copilot prompts.
-3. Explain what each command does.
-4. Inspect existing code before generating new code.
-5. Do not overwrite or duplicate existing team code.
-6. Use the existing project architecture wherever possible.
-7. Help me implement Isolation Forest properly.
-8. Verify actual training, testing and evaluation results.
-9. Help me commit and push only after verifying the implementation.
-10. Use vibe coding, but explain the generated code so I understand my contribution.
+The dataset contains 36 flight CSV files with sensor readings recorded during flight. The model aims to identify unusual patterns that may indicate potential flight anomalies.
 
-CURRENT NEXT STEP:
-Run:
-`py --version`
-`where.exe python`
-`Get-Content .\data_loader.py`
-`Get-Content .\ml_loader.py`
+## 3. Proposed Solution
 
-Then inspect the flight dataset and proceed with the implementation.
+We use the **Isolation Forest** algorithm to detect anomalies in flight sensor data.
 
-Do not assume that training or testing has already been completed.
+The approach involves:
+
+- Loading and preprocessing the flight datasets.
+- Selecting relevant sensor features.
+- Training the Isolation Forest model.
+- Testing the model on unseen data.
+- Identifying and reporting anomalous readings.
+
+## 4. Dataset
+
+The dataset consists of flight CSV files.
+
+The uploaded sample contains the following columns:
+
+- Timestamp
+- Groundspeed
+- Altitude
+- Roll
+- Pitch
+- Yaw
+- Roll Rate
+- Pitch Rate
+- Yaw Rate
+- Throttle
+- Is Anomaly (label)
+
+## 5. Technology Stack
+
+- **Language:** Python
+- **Data Processing:** Pandas, NumPy
+- **Machine Learning:** Scikit-learn
+- **Interface:** Streamlit
+- **Version Control:** Git and GitHub
+
+## 6. Model Approach
+
+**Algorithm:** Isolation Forest
+
+The model learns patterns from flight sensor readings and identifies observations that differ significantly from normal behaviour.
+
+The dataset is divided into training and testing sets to evaluate the model.
+
+**Features:** Flight sensor parameters such as altitude, groundspeed, roll, pitch, yaw, sensor rates and throttle.
+
+**Validation Score:** [To be updated after model evaluation]
+
+## 7. Setup and Execution
+
+1. Clone the repository:
+
+```bash
+git clone <repository-link>
+```
+
+2. Navigate to the project directory:
+
+```bash
+cd anomaly_detection
+```
+
+3. Install the required dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+4. Run the Streamlit application:
+
+```bash
+streamlit run app.py
+```
+
+*Note: Update the application filename and dependency instructions if they differ in the final implementation.*
+
+## 8. Limitations and Future Improvements
+
+- Improve anomaly detection accuracy.
+- Reduce false anomaly alerts.
+- Test the model on different flight datasets.
+- Improve real-time detection and response.
+
+## 9. Credits
+
+- Dataset and problem statement provided by the Project Agamotto event coordinators.
+- Machine learning libraries and tools are credited to their respective developers.
+- Additional external resources: [Mention if used].
+
+## 10. Time Stone Twist – Live Telemetry Stream
+
+Upload a flight CSV and select the number of rows per replay window and pause between windows. The app scores each window in arrival order, updates live progress, and raises an alert as soon as an anomaly is found. If the CSV includes `is_anomaly` labels, detection delay is the time from the first labeled fault to the first detected anomaly at or after it, plus measured model-scoring time. Without labels, the alert reports scoring time and notes that fault-to-detection delay cannot be measured.
