@@ -126,3 +126,155 @@ def train_and_save_model(folder_pattern="ML-E1_flight_data/ML-E1_flight_data/fli
 def load_saved_model(model_path=MODEL_PATH):
     """Loads the pre-trained model bundle."""
     return joblib.load(model_path)
+
+def _clean_causal_sensors(df_slice, sensor_cols):
+    """Converts garbage/text/inf to NaN and forward-fills strictly causally (no future data)."""
+    clean = df_slice[sensor_cols].apply(pd.to_numeric, errors="coerce")
+    clean = clean.replace([np.inf, -np.inf], np.nan)
+    return clean.ffill().fillna(0.0)
+
+
+def predict_flight(file_or_path, model_path=MODEL_PATH, custom_threshold=None):
+    """
+    Runs inference on a single flight CSV (uploaded file or path).
+    Returns:
+      results_df: exact submission format [timestamp, anomaly, score]
+      details_df: includes severity column for UI display
+      raw_df: cleaned dataframe
+      y_true: ground-truth labels if present, else None
+      bundle: saved model metadata
+    """
+    if hasattr(file_or_path, "seek"):
+        file_or_path.seek(0)
+
+    bundle = load_saved_model(model_path)
+    model = bundle["model"]
+    threshold = bundle["threshold"] if custom_threshold is None else custom_threshold
+    feature_cols = bundle["feature_cols"]
+
+    X, y_true, timestamps, raw_df = process_flight(file_or_path)
+    X = X.reindex(columns=feature_cols, fill_value=0.0)
+
+    scores = model.predict_proba(X)[:, 1]
+    anomalies = (scores >= threshold).astype(int)
+
+    results_df = pd.DataFrame({
+        "timestamp": timestamps,
+        "anomaly": anomalies,
+        "score": np.round(scores, 6),
+    })
+
+    details_df = results_df.copy()
+    details_df["severity"] = assign_severity(scores, anomalies, threshold)
+
+    return results_df, details_df, raw_df, y_true, bundle
+
+
+def iter_predict_flight(file_or_path, model_path=MODEL_PATH, custom_threshold=None, batch_size=10, window=20):
+    """Predicts a flight in arrival-order batches using causal rolling features."""
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
+
+    if hasattr(file_or_path, "seek"):
+        file_or_path.seek(0)
+    raw_df = pd.read_csv(file_or_path)
+    if raw_df.empty:
+        raise ValueError("The uploaded CSV contains no flight rows.")
+
+    raw_df.columns = raw_df.columns.str.strip()
+    if "timestamp" in raw_df.columns:
+        raw_df["timestamp"] = pd.to_numeric(raw_df["timestamp"], errors="coerce")
+        raw_df["timestamp"] = raw_df["timestamp"].replace([np.inf, -np.inf], np.nan).ffill().bfill().fillna(0.0)
+    else:
+        raw_df["timestamp"] = np.arange(len(raw_df), dtype=float)
+
+    bundle = load_saved_model(model_path)
+    model = bundle["model"]
+    threshold = bundle["threshold"] if custom_threshold is None else custom_threshold
+    feature_cols = bundle["feature_cols"]
+
+    sensor_cols = [col for col in raw_df.columns if col not in ("timestamp", "is_anomaly")]
+    sensor_df = _clean_causal_sensors(raw_df, sensor_cols)
+    for col in sensor_cols:
+        raw_df[col] = sensor_df[col]
+
+    X = sensor_df.copy()
+    for col in sensor_cols:
+        X[f"{col}_roll_mean"] = sensor_df[col].rolling(window=window, min_periods=1).mean()
+        X[f"{col}_roll_std"] = sensor_df[col].rolling(window=window, min_periods=1).std().fillna(0.0)
+    X = X.reindex(columns=feature_cols, fill_value=0.0)
+
+    timestamps = raw_df["timestamp"].values
+    y_true = (
+        pd.to_numeric(raw_df["is_anomaly"], errors="coerce").fillna(0).astype(int).values
+        if "is_anomaly" in raw_df.columns
+        else None
+    )
+
+    for start in range(0, len(raw_df), batch_size):
+        end = min(start + batch_size, len(raw_df))
+        inference_started_at = time.perf_counter()
+        scores = model.predict_proba(X.iloc[start:end])[:, 1]
+        inference_latency_sec = time.perf_counter() - inference_started_at
+        anomalies = (scores >= threshold).astype(int)
+        results_df = pd.DataFrame({
+            "timestamp": timestamps[start:end],
+            "anomaly": anomalies,
+            "score": np.round(scores, 6),
+        })
+        details_df = results_df.copy()
+        details_df["severity"] = assign_severity(scores, anomalies, threshold)
+        batch_labels = y_true[start:end] if y_true is not None else None
+
+        yield (
+            results_df,
+            details_df,
+            raw_df.iloc[start:end].copy(),
+            batch_labels,
+            len(raw_df),
+            inference_latency_sec,
+        )
+
+
+def stream_flight_windows(raw_df, bundle, threshold, step=10, window=20):
+    """Replays a flight in causal sliding windows (no future data) and yields live predictions."""
+    model = bundle["model"]
+    feature_cols = bundle["feature_cols"]
+    sensor_cols = [c for c in raw_df.columns if c not in ("timestamp", "is_anomaly")]
+    timestamps = (
+        pd.to_numeric(raw_df["timestamp"], errors="coerce")
+        .replace([np.inf, -np.inf], np.nan)
+        .ffill()
+        .bfill()
+        .fillna(0.0)
+        .values
+    )
+    n = len(raw_df)
+
+    for start_idx in range(0, n, step):
+        end_idx = min(start_idx + step, n)
+        buf_start = max(0, start_idx - window + 1)
+
+        t0 = time.perf_counter()
+        buf = _clean_causal_sensors(raw_df.iloc[buf_start:end_idx], sensor_cols)
+        X_buf = buf.copy()
+        for col in sensor_cols:
+            X_buf[f"{col}_roll_mean"] = buf[col].rolling(window=window, min_periods=1).mean()
+            X_buf[f"{col}_roll_std"] = buf[col].rolling(window=window, min_periods=1).std().fillna(0.0)
+
+        new_count = end_idx - start_idx
+        X_new = X_buf.iloc[-new_count:].reindex(columns=feature_cols, fill_value=0.0)
+        scores = model.predict_proba(X_new)[:, 1]
+        anomalies = (scores >= threshold).astype(int)
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+
+        yield {
+            "timestamps": timestamps[start_idx:end_idx],
+            "scores": scores,
+            "anomalies": anomalies,
+            "latency_ms": latency_ms,
+        }
+
+
+# if __name__ == "__main__":
+#     train_and_save_model()
