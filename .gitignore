@@ -2,3 +2,5 @@
 .DS_Store
 .ipynb_checkpoints
 *.joblib
+/.venv
+/Users/mokshjain/Documents/GitHub/anomaly_detection/ML-E1_flight_data 
