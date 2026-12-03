@@ -3,6 +3,7 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import IsolationForest, RandomForestClassifier
 from sklearn.metrics import f1_score, precision_score, recall_score
+import time
 
 from data_loader import load_all_flights, process_flight
 
@@ -155,3 +156,35 @@ def predict_flight(file_or_path, model_path=MODEL_PATH, custom_threshold=None):
     details_df["severity"] = assign_severity(scores, anomalies, threshold)
 
     return results_df, details_df, raw_df, y_true, bundle
+
+def stream_flight_windows(raw_df, bundle, threshold, step=10, window=20):
+    """Replays a flight in causal sliding windows (no future data) and yields live predictions."""
+    model = bundle["model"]
+    feature_cols = bundle["feature_cols"]
+    sensor_cols = [c for c in raw_df.columns if c not in ("timestamp", "is_anomaly")]
+    timestamps = raw_df["timestamp"].values
+    n = len(raw_df)
+
+    for start_idx in range(0, n, step):
+        end_idx = min(start_idx + step, n)
+        buf_start = max(0, start_idx - window + 1)
+
+        t0 = time.perf_counter()
+        buf = raw_df.iloc[buf_start:end_idx][sensor_cols].ffill().fillna(0)
+        X_buf = buf.copy()
+        for col in sensor_cols:
+            X_buf[f"{col}_roll_mean"] = buf[col].rolling(window=window, min_periods=1).mean()
+            X_buf[f"{col}_roll_std"] = buf[col].rolling(window=window, min_periods=1).std().fillna(0)
+
+        new_count = end_idx - start_idx
+        X_new = X_buf.iloc[-new_count:].reindex(columns=feature_cols, fill_value=0)
+        scores = model.predict_proba(X_new)[:, 1]
+        anomalies = (scores >= threshold).astype(int)
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+
+        yield {
+            "timestamps": timestamps[start_idx:end_idx],
+            "scores": scores,
+            "anomalies": anomalies,
+            "latency_ms": latency_ms,
+        }
