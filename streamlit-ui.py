@@ -1,2 +1,1 @@
-import streamlit as sl
-print("hello world")
+import streamlit as st
