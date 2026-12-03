@@ -37,3 +37,6 @@ def load_all_flights(folder_pattern="ML-E1_flight_data/ML-E1_flight_data/flights
             "raw_df": raw_df,
         })
     return flights
+
+
+    
