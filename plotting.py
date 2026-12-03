@@ -44,3 +44,22 @@ def plot_sensor_anomalies(raw_df, results_df, selected_sensors=None):
     axes[-1].set_xlabel("Timestamp (seconds)")
     fig.tight_layout()
     return fig
+def plot_anomaly_score(results_df, threshold):
+    """Plots continuous anomaly score over time with the decision threshold line."""
+    fig, ax = plt.subplots(figsize=(11, 3.2))
+    ts = results_df["timestamp"].values
+    scores = results_df["score"].values
+    anom_mask = results_df["anomaly"].values == 1
+
+    ax.plot(ts, scores, color="#2ca02c", linewidth=1.4, label="Anomaly Score")
+    ax.axhline(threshold, color="#ff7f0e", linestyle="--", linewidth=1.5, label=f"Threshold ({threshold:.2f})")
+    ax.fill_between(ts, threshold, scores, where=anom_mask, color="#d62728", alpha=0.25, label="Alert Zone")
+
+    ax.set_title("Anomaly Score Timeline")
+    ax.set_xlabel("Timestamp (seconds)")
+    ax.set_ylabel("Score (0 to 1)")
+    ax.set_ylim(-0.05, 1.05)
+    ax.grid(True, linestyle="--", alpha=0.4)
+    ax.legend(loc="upper left", fontsize=8)
+    fig.tight_layout()
+    return fig
